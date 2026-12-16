@@ -6,6 +6,7 @@ The **QuickSigner eSign API** is a public REST API that lets you embed legally b
 
 - **Base URL:** `https://app.quicksigner.com/api/v1`
 - **Full interactive reference:** https://quicksigner.stoplight.io/
+- **OpenAPI spec (JSON):** https://www.quicksigner.com/openapi.json — import it into Postman, Swagger Editor, or an SDK generator
 
 ---
 
@@ -59,6 +60,7 @@ From there you can attach extra documents, track status, download the signed PDF
 - [3. List & Retrieve Sign Requests](#3-list--retrieve-sign-requests)
 - [4. Download the Signed Document & Certificate](#4-download-the-signed-document--certificate)
 - [5. Reminders, Cancel & Programmatic Signing](#5-reminders-cancel--programmatic-signing)
+- [6. Bulk Sign](#6-bulk-sign--one-signer-many-documents)
 - [Templates](#templates)
 - [Fields & Recipient Options](#fields--recipient-options)
 - [Auto-Placing Fields with Text Tags](#auto-placing-fields-with-text-tags)
@@ -100,6 +102,8 @@ Once enabled, your API key is shown on the **API page** in your account.
 | `POST` | `/requests/{requestId}/cancel` | Cancel an in-progress request |
 | `POST` | `/requests/{requestId}/sign` | Sign a request where your account is a recipient |
 | `POST` | `/recipients/sign-on-behalf` | Sign on behalf of a consenting recipient |
+| `POST` | `/bulk-signs` | Let one signer sign up to 200 documents with a single confirmation |
+| `POST` | `/bulk-signs/{bulkSignId}/cancel` | Cancel a bulk sign the signer hasn't confirmed yet |
 | `POST` | `/recipients/{recipientId}/remind` | Send a reminder (email or SMS) |
 | `GET` | `/requests/{requestId}/temp_download_url` | Temporary URL for the document being signed |
 | `GET` | `/requests/{requestId}/temp_document` | Download the current PDF directly |
@@ -528,7 +532,7 @@ curl --request POST \
   --header 'Content-Type: application/json'
 ```
 
-**Sign on behalf of a recipient** — for specific, consent-tracked cases only (e.g. bulk signing with explicit, recorded recipient consent). Requires the recipient's sign-URL `token` (extracted from their `signUrl` in the Create Request response) and a `signatureText`, which is rendered in a signature font and applied to all of that recipient's signature fields. You must own the request.
+**Sign on behalf of a recipient** — for specific, consent-tracked cases only (e.g. bulk signing with explicit, recorded recipient consent). Requires the recipient's sign-URL `token` (extracted from their `signUrl` in the Create Request response) and a `signatureText`, which is rendered in a signature font and applied to all of that recipient's signature fields. You must own the request. If the signer can confirm for themselves, use [Bulk Sign](#6-bulk-sign--one-signer-many-documents) instead.
 
 ```bash
 curl --request POST \
@@ -550,6 +554,97 @@ curl --request POST \
 ```
 
 Errors: `400` (invalid token or no signature fields), `403` (not your request).
+
+---
+
+## 6. Bulk Sign — One Signer, Many Documents
+
+When the same person has to sign many documents (a director countersigning a batch of contracts, for example), `POST /bulk-signs` lets them review and sign all of them with **one confirmation** instead of opening each link.
+
+**How it works:**
+
+1. Create the sign requests as usual with `POST /requests`, and keep the signer's recipient `id` from each response.
+2. Call `POST /bulk-signs` with the signer's email and those recipient ids.
+3. QuickSigner emails the signer a confirmation link. The API never returns this link.
+4. The signer reviews the document list, types the name to use as their signature, and confirms once.
+5. The signature is applied to each document asynchronously. Every document stays a separate PDF.
+
+```bash
+curl --request POST \
+  --url https://app.quicksigner.com/api/v1/bulk-signs \
+  --header 'Authorization: Bearer YOUR_API_KEY' \
+  --header 'Accept: application/json' \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "email": "director@example.com",
+    "recipientIds": [
+      "8a9b2c3d-4e5f-6789-0abc-def123456789",
+      "3e86366f-..."
+    ],
+    "otpMobileNumber": "+40712345678",
+    "otpChannel": "SMS"
+  }'
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `email` | string | yes | The signer's email. The confirmation link is sent here |
+| `recipientIds` | string[] | yes | 1–200 recipient ids, one per sign request |
+| `otpMobileNumber` | string | no | International format. The signer must also enter a one-time code sent to this number, which is then printed on the signing certificate |
+| `otpChannel` | string | no | `SMS`. Only allowed together with `otpMobileNumber` |
+
+> **OTP is not inherited.** Without `otpMobileNumber`, the bulk confirmation asks for no one-time code, even for recipients that have OTP enabled on their own request.
+
+**Response `201`**
+
+```json
+{
+  "success": true,
+  "message": "Bulk sign created. A confirmation link was emailed to the signer. ...",
+  "bulkSignId": "...",
+  "expiresAt": "2026-11-17T10:00:00.000Z",
+  "accepted": [
+    { "recipientId": "8a9b2c3d-...", "requestId": "d6c34155-..." }
+  ],
+  "rejected": [
+    { "recipientId": "3e86366f-...", "code": "ALREADY_SIGNED", "message": "Recipient has already signed or declined." }
+  ]
+}
+```
+
+Recipients that can't be bulk signed are skipped and listed in `rejected`; the others still go ahead. Always check `rejected`, even on a `201`.
+
+| `code` | Requirement that wasn't met |
+|---|---|
+| `NOT_FOUND` | The recipient must belong to one of your sign requests |
+| `EMAIL_MISMATCH` | It must be an `EMAIL` recipient with the same address as `email` |
+| `REQUEST_NOT_IN_PROGRESS` | The sign request must be `IN_PROGRESS` |
+| `ALREADY_SIGNED` | The recipient must not have signed or declined already |
+| `NOT_NEXT` | With signing order, it must be the recipient's turn |
+| `NO_SIGNATURE_FIELD` | The recipient must have at least one signature field |
+| `OTP_PHONE_MISMATCH` | If the recipient has an OTP phone set, it must match `otpMobileNumber` |
+
+**Good to know:**
+
+- The confirmation link is valid for **24 hours** and works once.
+- Only signature fields are filled. Any other fields assigned to the recipient are left empty.
+- Track completion with the `RECIPIENT_SIGNED` and `REQUEST_COMPLETED` webhooks. `RECIPIENT_SIGNED` events from a bulk sign include the `bulkSignId`.
+- A recipient that stops being signable before the confirmation (for example, they signed through their own link) is skipped.
+- Rate limits: 5 calls per minute, and 5 bulk signs per hour for the same signer email.
+
+Errors: `400` (invalid payload, e.g. `otpChannel` without `otpMobileNumber`), `401` (unauthorized), `422` (no recipient can be bulk signed; reasons in `data.rejected`, nothing is created and no email is sent), `429` (rate limit reached).
+
+**Cancel a bulk sign** the signer hasn't confirmed yet. The emailed link stops working; the sign requests are unchanged and can still be signed through their own links:
+
+```bash
+curl --request POST \
+  --url https://app.quicksigner.com/api/v1/bulk-signs/{bulkSignId}/cancel \
+  --header 'Authorization: Bearer YOUR_API_KEY' \
+  --header 'Accept: application/json'
+# → { "success": true, "message": "Bulk sign canceled", "bulkSignId": "..." }
+```
+
+Errors: `400` (already confirmed or canceled), `401` (unauthorized), `404` (no bulk sign with this id on your account).
 
 ---
 
@@ -630,7 +725,7 @@ Combinations: `{{s:1}}rf` is a required, fixed signature; `{{c:1:1}}ro` is a req
 
 ## Webhooks
 
-Rather than polling, configure webhook events in the app dashboard → **API** page. The key events for completion handling are **`RECIPIENT_SIGNED`** and **`REQUEST_COMPLETED`**. Because signatures are applied **asynchronously** (including `/sign` and `/sign-on-behalf`), always wait for these events before downloading or displaying a signed document — a `signedRedirectUrl` may fire before the signature is on the PDF.
+Rather than polling, configure webhook events in the app dashboard → **API** page. The key events for completion handling are **`RECIPIENT_SIGNED`** and **`REQUEST_COMPLETED`**. Because signatures are applied **asynchronously** (including `/sign`, `/sign-on-behalf` and `/bulk-signs`), always wait for these events before downloading or displaying a signed document — a `signedRedirectUrl` may fire before the signature is on the PDF.
 
 ---
 
@@ -708,6 +803,9 @@ PDF, DOC, and DOCX, up to 15 MB each. The sign request's main `fileName` must re
 
 **Can one request contain several documents?**
 Yes. Upload extras with `POST /extra-files` and pass their ids in `extraFileIds`. The documents stay separate, and each one consumes one API credit. The maximum per request depends on your plan.
+
+**Can one person sign many documents at once?**
+Yes. `POST /bulk-signs` sends the signer one confirmation link for up to 200 documents. See [Bulk Sign](#6-bulk-sign--one-signer-many-documents).
 
 **How do I authenticate?**
 A single API key in the `Authorization` header as `Bearer YOUR_API_KEY` — no OAuth flow, no token refresh. Enable the API on your *My Account* page; the key then appears on the **API** page.
