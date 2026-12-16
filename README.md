@@ -1,6 +1,6 @@
 # eSign API: A Developer's Guide to Integrating Electronic Signatures (REST, PAdES, ESIGN & EIDAS Compliant)
 
-> Written by the QuickSigner team. A practical, example-driven guide to integrating the QuickSigner REST API — upload documents, request signatures by email or SMS, verify signers with OTP, track status, and download legally binding signed PDFs from your own application.
+> Written by the QuickSigner team. A practical, example-driven guide to integrating the QuickSigner REST API — upload documents, request signatures by email, track status, and download legally binding signed PDFs from your own application.
 
 The **QuickSigner eSign API** is a public REST API that lets you embed legally binding electronic signing directly into your own applications — CRMs, onboarding flows, contract tools, or anything that needs documents signed. Signatures are **PAdES** (PDF Advanced Electronic Signatures), valid and verifiable over time under EU **eIDAS**, US **ESIGN**, and **UETA** law. The platform is **ISO/IEC 27001:2022 certified**, GDPR compliant, and pricing is usage-based: **$0.30 per sign request** on the Pro plan (one API credit per document in the request).
 
@@ -18,7 +18,7 @@ Concretely, the API takes over four things you would otherwise have to build:
 
 | You'd otherwise build | The API does it |
 |---|---|
-| Signer identity, secure per-signer links, reminders | One `recipients[]` array (email or phone); each signer gets a tokenised `signUrl`; optional SMS/WhatsApp OTP verification |
+| Signer identity, secure per-signer links, reminders | One `recipients[]` array; each signer gets a tokenised `signUrl` |
 | Field placement, validation, signing UI | `fields[]` with `x`/`y`/`pageNum`, or text tags in the document; hosted or embedded signing view |
 | Cryptographic sealing, certificate chain, timestamping | PAdES seal with an AATL certificate + trusted timestamp, applied server-side |
 | Audit trail, evidence for disputes | A signing certificate per completed request |
@@ -30,7 +30,7 @@ POST /files      →  fileName
 POST /requests   →  signUrl per recipient + a webhook when it's done
 ```
 
-Everything else in this guide — multiple documents, templates, signing order, OTP verification, embedded signing, tag extraction — is optional on top of those two.
+Everything else in this guide — multiple documents, templates, signing order, bulk signing, embedded signing, tag extraction — is optional on top of those two.
 
 **Where an eSignature API fits:** CRM "send contract" buttons, SaaS onboarding and KYC flows, HR offer letters, vendor and NDA workflows, invoice approvals, and any product where a human has to agree to something before the next step can run.
 
@@ -41,7 +41,7 @@ Everything else in this guide — multiple documents, templates, signing order, 
 The core integration is two calls:
 
 1. **Upload a document** → `POST /files` returns a `fileName`.
-2. **Create a sign request** → `POST /requests` references that `fileName`, defines recipients, and notifies them to sign (by email or SMS).
+2. **Create a sign request** → `POST /requests` references that `fileName`, defines recipients, and notifies them to sign by email.
 
 From there you can attach extra documents, track status, download the signed PDF and signing certificate, send reminders, use templates, and subscribe to webhooks for completion events.
 
@@ -55,7 +55,7 @@ From there you can attach extra documents, track status, download the signed PDF
 - [1. Upload a Document](#1-upload-a-document)
 - [2. Create a Sign Request](#2-create-a-sign-request)
 - [Multiple Documents in One Request](#multiple-documents-in-one-request)
-- [SMS Recipients & OTP Verification](#sms-recipients--otp-verification)
+- [Short Links for SMS](#short-links-for-sms)
 - [Embedded Signing](#embedded-signing--keep-signers-in-your-app)
 - [3. List & Retrieve Sign Requests](#3-list--retrieve-sign-requests)
 - [4. Download the Signed Document & Certificate](#4-download-the-signed-document--certificate)
@@ -104,7 +104,7 @@ Once enabled, your API key is shown on the **API page** in your account.
 | `POST` | `/recipients/sign-on-behalf` | Sign on behalf of a consenting recipient |
 | `POST` | `/bulk-signs` | Let one signer sign up to 200 documents with a single confirmation |
 | `POST` | `/bulk-signs/{bulkSignId}/cancel` | Cancel a bulk sign the signer hasn't confirmed yet |
-| `POST` | `/recipients/{recipientId}/remind` | Send a reminder (email or SMS) |
+| `POST` | `/recipients/{recipientId}/remind` | Send a reminder |
 | `GET` | `/requests/{requestId}/temp_download_url` | Temporary URL for the document being signed |
 | `GET` | `/requests/{requestId}/temp_document` | Download the current PDF directly |
 | `GET` | `/requests/{requestId}/completed_download_url` | URL for the completed signed PDF |
@@ -141,7 +141,7 @@ curl --request POST \
 
 ## 2. Create a Sign Request
 
-Reference the `fileName` from step 1, add one or more recipients, and QuickSigner notifies each recipient (by email or SMS) with a secure signing link to begin the signing process.
+Reference the `fileName` from step 1, add one or more recipients, and QuickSigner emails each recipient a secure signing link to begin the signing process.
 
 ```bash
 curl --request POST \
@@ -191,22 +191,18 @@ curl --request POST \
 | `tags` | string[] | no | Labels to categorise the request; filterable later in the UI |
 | `templateId` | string | no | Use a saved template instead of uploading a file |
 | `include` | string[] | no | `phone_urls` — also return shorter, SMS-friendly signing URLs for all recipients |
-| `exclude` | string[] | no | `sign_urls` — omit sign URLs from the response (for sensitive documents where you don't want to store or process them) |
 | `phoneUrlExpirationDays` | integer | no | Validity of short signing URLs, 1–30 days (default 14) |
 
 **Recipient object**
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `type` | string | yes | `EMAIL` (notified by email) or `PHONE` (notified by SMS) |
-| `email` | string | for `EMAIL` | Recipient email |
-| `phone` | string | for `PHONE` | Recipient phone number |
+| `type` | string | yes | `EMAIL` |
+| `email` | string | yes | Recipient email |
 | `name` | string | yes | Recipient display name |
 | `metaData` | object | no | Any key-value data about the recipient (e.g. your internal ids) |
 | `fields` | array | no | Fields to place — see [Fields](#fields--recipient-options) |
-| `options` | string[] | no | `one_click_sign`, `disable_notifs`, `is_copy_only`, `english_language`, `otp_verification` |
-| `otpMobileNumber` | string | no | With `otp_verification`: number to verify, international format (e.g. `+40…`). If empty, the signer is asked for it |
-| `otpChannel` | string | no | With `otp_verification`: `SMS` or `WHATSAPP`. If set, the signer can't change it; if empty, the signer chooses (SMS default) |
+| `options` | string[] | no | `one_click_sign`, `disable_notifs`, `is_copy_only`, `english_language` |
 | `signedRedirectUrl` | string | no | Redirect after signing (signature applied async — see [Webhooks](#webhooks)) |
 | `declinedRedirectUrl` | string | no | Redirect after the recipient declines the request |
 
@@ -282,34 +278,26 @@ curl --request POST \
 
 ---
 
-## SMS Recipients & OTP Verification
+## Short Links for SMS
 
-**SMS recipients.** Set `type: "PHONE"` and `phone` instead of `email`. The recipient receives the signing link by SMS, and reminders go out by SMS too. Add `"include": ["phone_urls"]` to get short, SMS-friendly URLs, and `phoneUrlExpirationDays` to control how long they stay valid (1–30 days, default 14).
-
-```json
-{
-  "type": "PHONE",
-  "phone": "+40712345678",
-  "name": "Ion Popescu",
-  "fields": [ { "type": "SIGNATURE", "pageNum": 1, "x": 100, "y": 600, "width": 180, "height": 60 } ]
-}
-```
-
-**OTP verification (advanced signing).** Add `otp_verification` to the recipient's `options`. Before signing, the recipient must verify their identity with a one-time password sent to their mobile phone.
+To send the signing link yourself in a text message, add `"include": ["phone_urls"]` to the Create Sign Request body. Each recipient in the response then has a shorter, SMS-friendly `phoneUrl` next to the `signUrl`. `phoneUrlExpirationDays` controls how long the short links stay valid (1–30 days, default 14).
 
 ```json
 {
-  "type": "EMAIL",
-  "email": "jane@example.com",
-  "name": "Jane Doe",
-  "options": ["otp_verification"],
-  "otpMobileNumber": "+40712345678",
-  "otpChannel": "WHATSAPP"
+  "fileName": "a1b2c3d4-...-contract.pdf",
+  "include": ["phone_urls"],
+  "phoneUrlExpirationDays": 7,
+  "recipients": [
+    {
+      "type": "EMAIL", "email": "jane@example.com", "name": "Jane Doe",
+      "options": ["disable_notifs"],
+      "fields": [ { "type": "SIGNATURE", "pageNum": 1, "x": 100, "y": 600, "width": 180, "height": 60 } ]
+    }
+  ]
 }
 ```
 
-- `otpMobileNumber` — international format. Leave it empty to let the signer enter their own number.
-- `otpChannel` — `SMS` or `WHATSAPP`. Set it to lock the channel; leave it empty to let the signer choose (SMS by default).
+`disable_notifs` is optional: it stops the QuickSigner notification when you deliver the link yourself.
 
 ---
 
@@ -324,7 +312,7 @@ These parameters do the work:
 | `hideInfoPanel` | request | Simplifies the desktop signing page: hides the "Sent by" line, the instructions banner (signing progress and Start/Next navigation) and the fields panel shown when no fields are pre-positioned. Sender and signer details stay available in the Details menu. No effect on mobile |
 | `recipients[].signedRedirectUrl` | recipient | Where the signer lands after signing (your own thank-you view) |
 | `recipients[].declinedRedirectUrl` | recipient | Where the signer lands after declining |
-| `disable_notifs` | `recipients[].options` | No email or SMS for a signer who is already looking at your screen; you deliver the `signUrl` yourself |
+| `disable_notifs` | `recipients[].options` | No notification for a signer who is already looking at your screen; you deliver the `signUrl` yourself |
 | `english_language` | `recipients[].options` | Forces the signing page and notifications to English |
 
 ```bash
@@ -490,7 +478,7 @@ curl --request GET \
 
 ## 5. Reminders, Cancel & Programmatic Signing
 
-**Remind a recipient** who hasn't signed (email or SMS depending on their type):
+**Remind a recipient** who hasn't signed:
 
 ```bash
 curl --request POST \
@@ -593,7 +581,7 @@ curl --request POST \
 | `otpMobileNumber` | string | no | International format. The signer must also enter a one-time code sent to this number, which is then printed on the signing certificate |
 | `otpChannel` | string | no | `SMS`. Only allowed together with `otpMobileNumber` |
 
-> **OTP is not inherited.** Without `otpMobileNumber`, the bulk confirmation asks for no one-time code, even for recipients that have OTP enabled on their own request.
+> The one-time code is optional. Without `otpMobileNumber`, the signer confirms without a code and none is printed on the signing certificate.
 
 **Response `201`**
 
@@ -693,10 +681,9 @@ curl --request GET \
 **Recipient options:**
 
 - `one_click_sign` — the recipient just clicks or taps the pre-positioned signature field, auto-filled with their name.
-- `disable_notifs` — no email or SMS is sent; use the returned signing URL to reach the signer yourself.
-- `is_copy_only` — the recipient receives a copy of the completed document, without signing. `EMAIL` recipients only.
+- `disable_notifs` — no notification is sent; use the returned signing URL to reach the signer yourself.
+- `is_copy_only` — the recipient receives a copy of the completed document, without signing.
 - `english_language` — forces the signing page and notifications to English.
-- `otp_verification` — advanced signing: identity check by one-time password via SMS or WhatsApp (see [OTP Verification](#sms-recipients--otp-verification)).
 
 ---
 
@@ -731,7 +718,7 @@ Rather than polling, configure webhook events in the app dashboard → **API** p
 
 ## Signing Order & Multiple Recipients
 
-Add multiple objects to `recipients[]` — you can mix `EMAIL` and `PHONE` recipients. Set `signInOrder: true` to enforce sequential signing (each recipient signs in the order listed); leave it `false` for parallel signing. Reminders respect the order: you can't remind a recipient whose turn hasn't come yet.
+Add multiple objects to `recipients[]`. Set `signInOrder: true` to enforce sequential signing (each recipient signs in the order listed); leave it `false` for parallel signing. Reminders respect the order: you can't remind a recipient whose turn hasn't come yet.
 
 ```json
 {
@@ -739,7 +726,7 @@ Add multiple objects to `recipients[]` — you can mix `EMAIL` and `PHONE` recip
   "signInOrder": true,
   "recipients": [
     { "type": "EMAIL", "email": "a@example.com", "name": "A", "fields": [ /* ... */ ] },
-    { "type": "PHONE", "phone": "+40712345678", "name": "B", "fields": [ /* ... */ ] },
+    { "type": "EMAIL", "email": "b@example.com", "name": "B", "fields": [ /* ... */ ] },
     { "type": "EMAIL", "email": "legal@example.com", "name": "Legal", "options": ["is_copy_only"] }
   ]
 }
@@ -763,9 +750,7 @@ A practical way to test this: complete a sign request, download the PDF via `com
 
 - **ISO/IEC 27001:2022** certified; encrypted storage; PKI with cloud certificates.
 - **eIDAS** (EU), **ESIGN Act** and **UETA** (US) compliant — signatures carry the same legal weight as handwritten ones for contracts, NDAs, HR and vendor agreements, and invoices.
-- **OTP identity verification** by SMS or WhatsApp for advanced signing.
 - **GDPR** compliant. Documents are legally recognized across the US, UK, and EU.
-- `exclude: ["sign_urls"]` lets you keep signing URLs off your servers entirely for sensitive documents.
 - A signing **certificate** is available per completed request for audit evidence.
 
 ---
@@ -777,26 +762,23 @@ Most eSignature APIs look interchangeable on the pricing page. The differences s
 1. **Cryptographic standard.** PAdES with LTV timestamping means your PDFs still validate in five years. A rendered signature image with a separate audit log does not.
 2. **Security and compliance posture.** ISO/IEC 27001 certification, encryption at rest, and where the signing keys actually live.
 3. **Legal framework coverage.** eIDAS (EU/UK), ESIGN and UETA (US), GDPR for the data. Check the jurisdictions your signers are actually in.
-4. **Signer identity.** Email-only links, or SMS delivery and OTP verification when the stakes are higher.
+4. **Signer identity.** How signers are identified, and what evidence of that ends up on the signing certificate.
 5. **Pricing model.** Usage-based ($ per sign request or envelope) versus per-seat ($/user). Model both against your real volume curve — the crossover point is usually further out than vendors imply.
 6. **Integration surface.** Templates, multi-document requests, bulk send, webhooks, embedded signing, field tagging, attachments.
 7. **Export and lock-in.** Can you pull every completed document *and* its audit trail out, in bulk, without a support ticket?
 8. **Court-readiness.** Per-request signing certificate, IP and timestamp metadata, and a signer experience that demonstrates intent.
 
-QuickSigner's positions on these: PAdES + AATL + trusted timestamp, ISO/IEC 27001:2022 certified, eIDAS/ESIGN/UETA/GDPR, email and SMS recipients with optional SMS/WhatsApp OTP, usage-based pricing at $0.30 per API credit (one per document) on top of a Pro plan, direct PDF download endpoints, and a downloadable signing certificate per completed request.
+QuickSigner's positions on these: PAdES + AATL + trusted timestamp, ISO/IEC 27001:2022 certified, eIDAS/ESIGN/UETA/GDPR, bulk signing with an optional SMS one-time code, usage-based pricing at $0.30 per API credit (one per document) on top of a Pro plan, direct PDF download endpoints, and a downloadable signing certificate per completed request.
 
 ---
 
 ## FAQ
 
 **Do signers need an account or a digital certificate?**
-No. Recipients sign via a secure link using only an email address or a mobile phone number and internet access.
+No. Recipients sign via a secure link using only an email address and internet access.
 
-**Can I send signing requests by SMS?**
-Yes. Use `type: "PHONE"` with a `phone` number. Add `"include": ["phone_urls"]` for short, SMS-friendly links.
-
-**Can I verify the signer's identity?**
-Yes. Add the `otp_verification` option; the signer confirms a one-time password sent by SMS or WhatsApp before signing.
+**Can I send signing links by SMS?**
+Add `"include": ["phone_urls"]` to get a short, SMS-friendly link for each recipient, then send it through your own SMS provider. See [Short Links for SMS](#short-links-for-sms).
 
 **What file types can I upload?**
 PDF, DOC, and DOCX, up to 15 MB each. The sign request's main `fileName` must reference a PDF.
