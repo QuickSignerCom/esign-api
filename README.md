@@ -5,7 +5,7 @@
 The **QuickSigner eSign API** is a public REST API that lets you embed legally binding electronic signing directly into your own applications — CRMs, onboarding flows, contract tools, or anything that needs documents signed. Signatures are **PAdES** (PDF Advanced Electronic Signatures), valid and verifiable over time under EU **eIDAS**, US **ESIGN**, and **UETA** law. The platform is **ISO/IEC 27001:2022 certified**, GDPR compliant, and pricing is usage-based: **$0.30 per sign request** on the Pro plan (one API credit per document in the request).
 
 - **Base URL:** `https://app.quicksigner.com/api/v1`
-- **Full interactive reference:** https://quicksigner.stoplight.io/
+- **Full interactive reference:** https://app.quicksigner.com/api-docs
 - **OpenAPI spec (JSON):** https://www.quicksigner.com/openapi.json — import it into Postman, Swagger Editor, or an SDK generator
 
 ---
@@ -823,7 +823,7 @@ Yes. Developers and agencies who build QuickSigner into products for their clien
 Yes, for most business documents — PAdES-sealed with an AATL certificate, carrying legal weight under US ESIGN/UETA and EU/UK eIDAS. It is not a substitute for legal advice on document types your jurisdiction specifically excludes (wills, some property transfers, certain court filings).
 
 **Where's the full, interactive reference?**
-https://quicksigner.stoplight.io/ — including a "Try it" console for every endpoint.
+https://app.quicksigner.com/api-docs — including a "Try it" console for every endpoint.
 
 ---
 
